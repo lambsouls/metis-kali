@@ -16,3 +16,7 @@ docker build -t ghcr.io/lambsouls/metis-kali:latest https://github.com/lambsouls
 ```bash
 docker push ghcr.io/lambsouls/metis-kali:latest
 ```
+
+---
+
+记录踩过的坑：[lambsouls 的技术博客](https://blog.lambsouls.cn)
