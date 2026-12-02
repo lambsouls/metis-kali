@@ -32,8 +32,7 @@ FROM ${KALI_BASE}:${KALI_TAG}${KALI_DIGEST}
 
 LABEL org.opencontainers.image.title="metis-kali" \
       org.opencontainers.image.description="Kali headless image for kali-metis / dsh-metis-pentest: toolset completed, insecure defaults removed" \
-      org.opencontainers.image.source="https://github.com/lambsouls/metis-kali" \
-      org.opencontainers.image.licenses="MIT"
+      org.opencontainers.image.source="https://github.com/lambsouls/metis-kali"
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
