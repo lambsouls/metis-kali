@@ -1,0 +1,122 @@
+---
+# metis-kali 部署样例
+#
+# 用法：
+#   cp .env.example .env && 编辑 .env
+#   docker compose up -d
+#
+# 设计取向：最小权限 + 持久化 + 安全默认。
+# 需要 host 网络或 privileged 时，看文件末尾的注释，按需解注释，别整块打开。
+
+services:
+  metis-kali:
+    image: ghcr.io/lambsouls/metis-kali:latest
+    # 想本地构建就换成：
+    # build:
+    #   context: .
+    #   args:
+    #     KALI_DIGEST: "@sha256:xxx"
+    container_name: metis-kali
+    restart: unless-stopped
+
+    # ── 网络 ────────────────────────────────────────────────────────────────
+    # 默认用 bridge + 端口映射：容器内 22 → 宿主 ${SSH_PUBLIC_PORT}
+    # 比起 --network=host，这样能做端口隔离，也不会抢宿主的 22 和一堆端口
+    ports:
+      - "${SSH_BIND_ADDR:-0.0.0.0}:${SSH_PUBLIC_PORT:-2222}:${SSH_INNER_PORT:-22}"
+
+    # ── 权限 ────────────────────────────────────────────────────────────────
+    # 不给 privileged。真要抓包/DNS 欺骗/VPN，按需加 cap，不给全权限。
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETUID
+      - SETGID
+      - NET_BIND_SERVICE
+      # ↓ nmap SYN 扫描、tcpdump、arp 欺骗、DNS 投毒需要这两项
+      - NET_RAW
+      - NET_ADMIN
+      # ↓ 只有要 chroot/挂载时才需要，默认注释
+      # - SYS_CHROOT
+      # - SYS_ADMIN
+
+    # 需要 /dev/net/tun（openvpn/wireguard）时打开；这比 --privileged 小得多
+    # devices:
+    #   - "/dev/net/tun:/dev/net/tun"
+    # 需要修改内核参数（转发、伪装）时打开
+    # sysctls:
+    #   net.ipv4.ip_forward: "1"
+
+    security_opt:
+      - no-new-privileges:true
+
+    # ── 认证 ────────────────────────────────────────────────────────────────
+    # 优先用公钥。把本机 ~/.ssh/id_ed25519.pub 的内容放进 ./secrets/authorized_key
+    environment:
+      TZ: "${TZ:-Asia/Shanghai}"
+      SSH_PORT: "${SSH_INNER_PORT:-22}"
+      SSH_PUBKEY_FILE: "/run/secrets/authorized_key"
+      # 实在要用密码（不推荐）就把下面两行打开，密码写进 ./secrets/root_password
+      # SSH_PASSWORD_FILE: "/run/secrets/root_password"
+      # ALLOW_NO_CREDENTIAL: "1"
+
+    secrets:
+      - authorized_key
+      # - root_password
+
+    # ── 持久化 ──────────────────────────────────────────────────────────────
+    # 这三条是关键：不挂卷，容器的东西一删就没
+    volumes:
+      - metis-loot:/loot                       # 扫描结果、样本、截图
+      - metis-hostkeys:/etc/ssh/host_keys      # 复用 host key，客户端不再报指纹变更
+      - metis-ssh:/root/.ssh                   # authorized_keys / known_hosts / 你的 key
+      # 想直接读写宿主目录就换成 bind mount：
+      # - /srv/metis/loot:/loot
+
+    # ── 资源与日志 ──────────────────────────────────────────────────────────
+    # 12GB 镜像 + 渗透工具跑起来吃内存，给个上限防止把宿主拖死
+    deploy:
+      resources:
+        limits:
+          memory: "${MEM_LIMIT:-4g}"
+    stop_grace_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -x sshd >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+
+secrets:
+  authorized_key:
+    file: ./secrets/authorized_key
+  # root_password:
+  #   file: ./secrets/root_password
+
+volumes:
+  metis-loot:
+  metis-hostkeys:
+  metis-ssh:
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 如果确实需要 host 网络（比如要用 nmap 扫本地网段、跑 responder 做 LLMNR 投毒），
+# 不要退回 --privileged，用这套：
+#
+#   network_mode: host
+#   # host 网络下 ports 不生效，改容器内 sshd 端口：
+#   environment:
+#     SSH_PORT: "2222"
+#
+# host 网络的真实代价：容器能直接看到宿主所有网卡与监听端口，也占用宿主端口空间。
+# 换来的是 nmap -sS / arp-scan / responder 这类工具能看到真实二层。
+# 按任务选，别默认开。
+# ─────────────────────────────────────────────────────────────────────────────
